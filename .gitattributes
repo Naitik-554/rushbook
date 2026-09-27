@@ -1,0 +1,11 @@
+# Normalise line endings in the repository; scripts that run inside Linux containers must stay LF.
+* text=auto eol=lf
+
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+
+*.jar binary
+*.png binary
+*.jpg binary
+*.svg text

@@ -1,0 +1,33 @@
+# Build output
+target/
+!.mvn/wrapper/maven-wrapper.jar
+
+# IDE
+.idea/
+*.iml
+.vscode/
+*.code-workspace
+.project
+.classpath
+.settings/
+.factorypath
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Local environment and secrets
+.env
+*.env.local
+*.pem
+*.key
+secrets/
+
+# Logs and test artefacts
+*.log
+logs/
+load-tests/jmeter/results/
+load-tests/jmeter/*.jtl
+
+# Claude Code local settings
+.claude/settings.local.json
