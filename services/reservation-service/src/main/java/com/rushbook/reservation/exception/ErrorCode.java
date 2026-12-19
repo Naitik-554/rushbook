@@ -7,6 +7,7 @@ package com.rushbook.reservation.exception;
 public enum ErrorCode {
     VALIDATION_FAILED(400, "Request validation failed"),
     RESERVATION_NOT_FOUND(404, "Reservation not found"),
+    EVENT_NOT_FOUND(404, "Event not found"),
     SEAT_UNAVAILABLE(409, "One or more seats are not available"),
     ACTIVE_HOLD_EXISTS(409, "You already hold seats for this event"),
     INVALID_RESERVATION_STATE(409, "Reservation is not in a state that allows this action"),

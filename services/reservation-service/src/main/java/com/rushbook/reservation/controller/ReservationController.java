@@ -8,11 +8,14 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 
 import com.rushbook.reservation.dto.ReservationResponse;
+import com.rushbook.reservation.dto.ReservationView;
 import com.rushbook.reservation.dto.ReserveSeatsRequest;
 import com.rushbook.reservation.service.ReservationResult;
 import com.rushbook.reservation.service.ReservationService;
 
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -47,5 +50,16 @@ public class ReservationController {
         }
         URI location = URI.create("/api/v1/reservations/" + result.response().reservationId());
         return ResponseEntity.created(location).body(result.response());
+    }
+
+    @GetMapping("/{reservationId}")
+    public ReservationView get(@RequestHeader(USER_HEADER) UUID userId, @PathVariable UUID reservationId) {
+        return reservationService.get(userId, reservationId);
+    }
+
+    /** Naturally idempotent: a repeated release returns the current (released) state with 200, no key needed. */
+    @PostMapping("/{reservationId}/release")
+    public ReservationView release(@RequestHeader(USER_HEADER) UUID userId, @PathVariable UUID reservationId) {
+        return reservationService.release(userId, reservationId);
     }
 }

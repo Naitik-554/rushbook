@@ -810,6 +810,8 @@ A crash after send and before marking `SENT` causes a re-send — acceptable bec
 
 `Idempotency-Key` (client-generated UUID) is **required** on `POST /reservations/*`, `POST /orders`, `POST /payments` and refunds (DD-22).
 
+**Exception: release is idempotent by state.** `POST /reservations/{id}/release` needs no key: releasing an already-`RELEASED` reservation returns `200` with its current state (whatever the reason, the client's goal is met), and the conditional `UPDATE ... WHERE status='HELD'` guarantees one release and one `ReservationReleased` event. Releasing in `PAYMENT_PENDING` or `CONFIRMED` returns `409 INVALID_RESERVATION_STATE`.
+
 | Aspect | Rule |
 |---|---|
 | Scope | `(user_id, scope, key)` where scope is the endpoint; keys never collide across users or endpoints |

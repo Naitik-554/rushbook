@@ -1,12 +1,23 @@
 package com.rushbook.reservation.dao;
 
 import static com.rushbook.reservation.dao.JdbcTypes.toBytes;
+import static com.rushbook.reservation.dao.JdbcTypes.toInstant;
 import static com.rushbook.reservation.dao.JdbcTypes.toUtcDateTime;
+import static com.rushbook.reservation.dao.JdbcTypes.toUuid;
 
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.time.Instant;
+import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
 
 import com.rushbook.reservation.exception.ActiveHoldExistsException;
+import com.rushbook.reservation.model.ReleaseReason;
 import com.rushbook.reservation.model.Reservation;
+import com.rushbook.reservation.model.ReservationStatus;
+import com.rushbook.reservation.model.ReservationType;
 import com.rushbook.reservation.model.Seat;
 
 import org.springframework.dao.DuplicateKeyException;
@@ -75,5 +86,76 @@ public class ReservationDao {
                     .param("priceMinor", seat.priceMinor())
                     .update();
         }
+    }
+
+    /** The reservation if it exists AND belongs to the user; another user's reservation looks absent (404). */
+    public Optional<Reservation> findByIdAndUser(UUID id, UUID userId) {
+        return jdbc.sql("""
+                        SELECT id, user_id, type, scope_id, quantity, amount_minor, currency, status, release_reason,
+                               order_id, expires_at, idempotency_key, version, created_at, updated_at
+                          FROM reservations
+                         WHERE id = :id AND user_id = :userId""")
+                .param("id", toBytes(id))
+                .param("userId", toBytes(userId))
+                .query(ReservationDao::mapReservation)
+                .optional();
+    }
+
+    /**
+     * Releases the reservation only if it is still HELD (design doc §8.1); returns 1, else 0.
+     * {@code status = 'HELD'} in the WHERE clause is the guard: a reservation that checkout moved to
+     * PAYMENT_PENDING, or that expiry already released, matches 0 rows. The service decides what 0 means.
+     * Setting {@code release_reason} in the same statement satisfies {@code ck_res_release_reason};
+     * {@code active_scope_key} becomes NULL, so the user may hold seats for this event again.
+     */
+    public int releaseHeld(UUID id, ReleaseReason reason, Instant now) {
+        return jdbc.sql("""
+                        UPDATE reservations
+                            SET status = 'RELEASED', release_reason = :reason, version = version + 1,
+                            updated_at = :now
+                        WHERE id = :id AND status = 'HELD'
+                        """)
+            .param("reason", reason.name())
+            .param("now", toUtcDateTime(now))
+            .param("id", toBytes(id))
+            .update();
+    }
+
+    /** Seats this reservation currently holds (active rows only). */
+    public List<UUID> findActiveSeatIds(UUID reservationId) {
+        return jdbc.sql("""
+                        SELECT seat_id FROM reservation_seats
+                         WHERE reservation_id = :id AND active
+                         ORDER BY seat_id""")
+                .param("id", toBytes(reservationId))
+                .query((rs, n) -> toUuid(rs.getBytes("seat_id")))
+                .list();
+    }
+
+    /** Flips the child rows to inactive in the same transaction as the parent's release (frees uq_active_seat). */
+    public int deactivateSeats(UUID reservationId) {
+        return jdbc.sql("UPDATE reservation_seats SET active = FALSE WHERE reservation_id = :id AND active")
+                .param("id", toBytes(reservationId))
+                .update();
+    }
+
+    static Reservation mapReservation(ResultSet rs, int rowNum) throws SQLException {
+        String releaseReason = rs.getString("release_reason");
+        return new Reservation(
+                toUuid(rs.getBytes("id")),
+                toUuid(rs.getBytes("user_id")),
+                ReservationType.valueOf(rs.getString("type")),
+                toUuid(rs.getBytes("scope_id")),
+                rs.getInt("quantity"),
+                rs.getLong("amount_minor"),
+                rs.getString("currency"),
+                ReservationStatus.valueOf(rs.getString("status")),
+                releaseReason == null ? null : ReleaseReason.valueOf(releaseReason),
+                toUuid(rs.getBytes("order_id")),
+                toInstant(rs.getObject("expires_at", LocalDateTime.class)),
+                rs.getString("idempotency_key"),
+                rs.getInt("version"),
+                toInstant(rs.getObject("created_at", LocalDateTime.class)),
+                toInstant(rs.getObject("updated_at", LocalDateTime.class)));
     }
 }

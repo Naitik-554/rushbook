@@ -81,6 +81,41 @@ public class SeatDao {
                 .list();
     }
 
+    /**
+     * The inverse of {@link #holdSeats}: seats held by THIS reservation go back to AVAILABLE.
+     * {@code reservation_id = :reservationId} guarantees we never free a seat someone else holds
+     * (the DB version of Redis compare-and-delete, design doc §5.2).
+     */
+    public int releaseSeats(UUID eventId, List<UUID> seatIds, UUID reservationId) {
+        return jdbc.sql("""
+                        UPDATE event_seats
+                           SET status = 'AVAILABLE', reservation_id = NULL, version = version + 1
+                         WHERE event_id = :eventId AND seat_id IN (:seatIds)
+                           AND reservation_id = :reservationId AND status = 'HELD'""")
+                .param("eventId", toBytes(eventId))
+                .param("seatIds", seatIds.stream().map(JdbcTypes::toBytes).toList())
+                .param("reservationId", toBytes(reservationId))
+                .update();
+    }
+
+    /**
+     * Seat map read model, straight from MySQL for now (S2 moves it to a Redis hash, §5.4).
+     * {@code section} null = all sections. Seat labels are text, so "10" would sort before "2":
+     * ordering by length first gives natural order for numeric labels.
+     */
+    public List<Seat> findSeatMap(UUID eventId, String section) {
+        return jdbc.sql("""
+                        SELECT event_id, seat_id, section_id, row_label, seat_label, price_minor, currency,
+                               status, reservation_id
+                          FROM event_seats
+                         WHERE event_id = :eventId AND (:section IS NULL OR section_id = :section)
+                         ORDER BY section_id, row_label, LENGTH(seat_label), seat_label""")
+                .param("eventId", toBytes(eventId))
+                .param("section", section)
+                .query(SeatDao::mapSeat)
+                .list();
+    }
+
     static Seat mapSeat(ResultSet rs, int rowNum) throws SQLException {
         return new Seat(
                 toUuid(rs.getBytes("event_id")),
