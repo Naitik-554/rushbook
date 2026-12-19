@@ -852,6 +852,14 @@ All paths are prefixed `/api/v1`. The spec's `POST /flash-sales/{id}/reserve` is
 | `IDEMPOTENCY_CONFLICT` | 422 | Key reused with a different body |
 | `RATE_LIMITED` | 429 | With `Retry-After` |
 | `INVENTORY_UNAVAILABLE` | 503 | Redis or DB unavailable; with `Retry-After` |
+| `VALIDATION_FAILED` | 400 | Malformed body, missing header, 0 or more than 6 seats (response lists `errors`) |
+| `RESERVATION_NOT_FOUND` | 404 | Unknown reservation, or one owned by another user (no 403, so ids do not leak) |
+| `ACTIVE_HOLD_EXISTS` | 409 | User already holds seats for this event (`uq_active_scope`) |
+| `INVALID_RESERVATION_STATE` | 409 | Action not allowed in the current status (e.g. release after checkout) |
+| `INVALID_SEAT_SELECTION` | 422 | Duplicate, unknown or multi-section seats |
+| `INTERNAL_ERROR` | 500 | Unexpected failure; details only in logs |
+
+An idempotent replay returns `200` with the original body and the header `Idempotent-Replayed: true`; the first success is `201` with `Location`.
 
 ### 14.2 Security (DD-24)
 
