@@ -534,12 +534,14 @@ UPDATE reservations
    SET status = 'CONFIRMED', version = version + 1
  WHERE id = ? AND status = 'PAYMENT_PENDING' AND order_id = ?;
 
--- expiry path (poller)
+-- expiry path (poller); :cutoff = now - 30 s grace, computed by the service
 UPDATE reservations
    SET status = 'RELEASED', release_reason = 'EXPIRED', version = version + 1
  WHERE id = ? AND status IN ('HELD', 'PAYMENT_PENDING')
-   AND expires_at < NOW(6) - INTERVAL 30 SECOND;
+   AND expires_at < :cutoff;
 ```
+
+**Time source.** "Now" always comes from the service's injected UTC `java.time.Clock` and is bound as a parameter; SQL never calls `NOW()`. One clock writes `expires_at` and decides expiry, so the JVM's default time zone or a session time zone cannot shift a hold, and tests can move time without sleeping. The JDBC session is also forced to UTC as a backstop.
 
 Affected rows = 1 → this path won and performs its side effects (inventory changes + outbox) **in the same transaction**. Affected rows = 0 → the other path already won; confirm emits `ReservationConfirmRejected`, expiry does nothing.
 
@@ -559,17 +561,20 @@ Affected rows = 1 → this path won and performs its side effects (inventory cha
 
 ```
 every 5 s:
-  SELECT id FROM reservations
-   WHERE status IN ('HELD','PAYMENT_PENDING') AND expires_at < NOW(6) - INTERVAL 30 SECOND
-   ORDER BY expires_at LIMIT 500
-   FOR UPDATE SKIP LOCKED;            -- safe with many instances
-  per row, one transaction:
-    conditional UPDATE to RELEASED(EXPIRED)
+  cutoff = clock.now() - 30 s grace
+  SELECT id FROM reservations                       -- candidates only: plain read, no locks
+   WHERE status IN ('HELD','PAYMENT_PENDING') AND expires_at < :cutoff
+   ORDER BY expires_at LIMIT 500;
+  per id, one transaction:
+    conditional UPDATE to RELEASED(EXPIRED)          -- §9.1; this is the arbiter
+    if affected rows = 0: skip (another instance or the confirm path won)
     release inventory (event_seats -> AVAILABLE where reservation_id = ?, or sale_stock.reserved -= q)
     INSERT outbox(ReservationReleased)
   after COMMIT:
     Redis release script (compare-and-delete seats + map, or INCRBY bucket + DEL buyer claim + PUBLISH AVAILABLE)
 ```
+
+**Why no `FOR UPDATE SKIP LOCKED` here.** Row locks belong to the transaction that took them. A batch `SELECT ... FOR UPDATE SKIP LOCKED` followed by one transaction per row would drop every lock when the selecting transaction ends, before the per-row work starts, so the locks would protect nothing. Locking all 500 rows in one transaction instead would hold them for the whole batch, make one bad row roll back the other 499, and block confirms on those rows. The conditional `UPDATE` already decides safely: when two poller instances pick the same id, the second waits briefly on the row lock, re-reads the committed row (InnoDB "current read"), finds it `RELEASED` and updates 0 rows. Duplicate candidates cost one cheap no-op update. (The outbox publisher, §12.4, does keep `SKIP LOCKED`: there the select, the send and the status update stay in one transaction.)
 
 If the post-commit Redis step fails, the seat key lingers until its TTL (the seat looks held for up to 2 extra minutes — safe) and the Redis repair pass (§11) re-syncs it from MySQL.
 
@@ -577,7 +582,7 @@ If the post-commit Redis step fails, the seat key lingers until its TTL (the sea
 
 ## 10. Data model (MySQL)
 
-**Conventions:** one schema per service, and each service's DB user is granted only its own schema. No cross-schema foreign keys or joins. IDs are UUIDv7 stored as `BINARY(16)` (DD-20). Money is `BIGINT` in minor units plus a `CHAR(3)` currency (DD-21). All timestamps are UTC `DATETIME(6)`. Migrations use Flyway, one history per service. Each producing service has `outbox_events`; each consuming service has `processed_events`; each service with idempotent endpoints has `idempotency_keys`.
+**Conventions:** one schema per service, and each service's DB user is granted only its own schema. Data access is Spring `JdbcClient` with explicit SQL (no JPA): every guarded `UPDATE` and its affected-row check is visible in the code, and `BINARY(16)` ids need only a small conversion helper. No cross-schema foreign keys or joins. IDs are UUIDv7 stored as `BINARY(16)` (DD-20). Money is `BIGINT` in minor units plus a `CHAR(3)` currency (DD-21). All timestamps are UTC `DATETIME(6)`. Migrations use Flyway, one history per service. Each producing service has `outbox_events`; each consuming service has `processed_events`; each service with idempotent endpoints has `idempotency_keys`.
 
 ### 10.1 Schemas and tables
 
@@ -603,11 +608,13 @@ CREATE TABLE event_seats (
   row_label     VARCHAR(8)  NOT NULL,
   seat_label    VARCHAR(8)  NOT NULL,
   price_minor   BIGINT      NOT NULL,
+  currency      CHAR(3)     NOT NULL,       -- price snapshot currency (DD-21)
   status        ENUM('AVAILABLE','HELD','SOLD') NOT NULL DEFAULT 'AVAILABLE',
   reservation_id BINARY(16) NULL,
   version       INT         NOT NULL DEFAULT 0,
   PRIMARY KEY (event_id, seat_id),          -- one row per seat: one holder at a time
-  KEY ix_event_section (event_id, section_id)
+  KEY ix_event_section (event_id, section_id),
+  CONSTRAINT ck_seat_owner CHECK ((status = 'AVAILABLE') = (reservation_id IS NULL))
 );
 
 CREATE TABLE sale_stock (
@@ -648,7 +655,8 @@ CREATE TABLE reservations (
     END) STORED,
   UNIQUE KEY uq_active_scope (active_scope_key),
   UNIQUE KEY uq_order (order_id),
-  KEY ix_expiry (status, expires_at)
+  KEY ix_expiry (status, expires_at),
+  CONSTRAINT ck_res_release_reason CHECK ((status = 'RELEASED') = (release_reason IS NOT NULL))
 );
 
 CREATE TABLE reservation_seats (
@@ -1307,20 +1315,21 @@ rushbook/
 └── README.md
 ```
 
-Package layout inside a service (reservation-service shown):
+Package layout inside a service (reservation-service shown). Plain layered names, one direction of dependency: `controller → service → dao`, and `model` depends on nothing.
 
 ```
 com.rushbook.reservation
-├── api            # controllers, DTOs, problem mapping
-├── application    # use cases: ReserveSeats, ReserveQuantity, Checkout, Confirm, Expire
-├── domain         # Reservation, state machine, ReservationStrategy + Seat/Quantity implementations
-├── infra
-│   ├── redis      # Lua scripts, gate adapters, seat map, reconciler
-│   ├── db         # repositories, Flyway migrations
-│   ├── kafka      # consumers, outbox wiring
-│   └── catalog    # snapshot client
-├── scheduler      # expiry poller, reconciler, warm-up
-└── config
+├── controller   # REST endpoints (Spring MVC), input validation, global exception → Problem Details mapping
+├── dto          # request/response records (the HTTP contract)
+├── model        # Reservation, statuses and their transition rules; no Spring, no SQL
+├── service      # use cases: reserve, release, checkout, confirm, expire; owns @Transactional
+├── dao          # SQL via JdbcClient: conditional updates return affected rows, nothing decides here
+├── exception    # business exceptions carrying a stable error code (SEAT_UNAVAILABLE, ...)
+├── scheduler    # @Scheduled entry points (expiry poller, reconciler); they only call services
+├── redis        # Lua script adapters, seat gate, seat map (scripts in src/main/resources/redis/)
+├── kafka        # consumers and outbox wiring
+├── config       # Spring configuration and typed properties
+└── util         # small helpers (UUIDv7 generator)
 ```
 
 **Shared-library rule:** `libs/` holds infrastructure code only. Domain logic in a shared library would couple services' release cycles (a distributed monolith).
