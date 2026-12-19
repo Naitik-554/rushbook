@@ -1,0 +1,40 @@
+server:
+  port: 8084
+
+spring:
+  application:
+    name: reservation-service
+  datasource:
+    # connectionTimeZone + forceConnectionTimeZoneToSession: the JDBC session runs in UTC
+    # whatever the JVM default zone is (yours is Asia/Kolkata via JAVA_TOOL_OPTIONS).
+    url: jdbc:mysql://${RB_MYSQL_HOST:localhost}:${RB_MYSQL_PORT:3306}/rb_reservation?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true
+    username: ${RB_RESERVATION_DB_USER}
+    password: ${RB_RESERVATION_DB_PASSWORD}
+    hikari:
+      maximum-pool-size: 20                           # design doc §10.4 connection budget
+      transaction-isolation: TRANSACTION_READ_COMMITTED   # DD-18, set by the app, not left to the server
+  flyway:
+    locations: classpath:db/migration
+  mvc:
+    problemdetails:
+      enabled: true          # RFC 9457 bodies for Spring's own errors (404, 405, 415 ...)
+
+rushbook:
+  reservation:
+    hold-duration: 5m
+    max-seats-per-reservation: 6
+    expiry:
+      poll-interval: 5s
+      batch-size: 500
+      grace: 30s
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+
+logging:
+  structured:
+    format:
+      console: ecs           # structured JSON logs (CLAUDE.md conventions)

@@ -1,0 +1,4 @@
+# Local development: adds the dev-only seed (1 event, 1 section, 50 seats).
+spring:
+  flyway:
+    locations: classpath:db/migration,classpath:db/dev
