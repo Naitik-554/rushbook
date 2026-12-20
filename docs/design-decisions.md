@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Accepted (design phase — no code yet) |
+| **Status** | Accepted; implementation in progress — S1 slice (seat reservation engine) done, see §22 |
 | **Date** | 2026-09-27 |
 | **Scope** | Whole platform: ticketing, flash sales, checkout, payments, traffic protection, operations |
 | **Target scale** | 10M registered users, District-style usage (movies, events, dining, deals) |
@@ -1362,6 +1362,14 @@ Revised to resolve the spec's conflict between its phase list and its build-orde
 | **7 — Performance** | Distributed JMeter; baselines; bottleneck analysis; experiments (Debezium, split stock rows, virtual threads, Redis-only stock); recorded results |
 | **8 — Kubernetes** | Manifests/Helm; Strimzi; Redis Cluster; probes, PDBs, NetworkPolicies; pre-scale job; HPA/KEDA; load test in cluster |
 | **9 — Documentation** | README with measured results; architecture diagrams; ADRs extracted from §15 |
+
+### 22.1 Progress
+
+| Slice | Date | Delivered | Proof |
+|---|---|---|---|
+| **S1 — seat reservation engine** (part of Phase 2, built before Phase 1 on purpose) | 2026-12-20 | `reservation-service`: Flyway schema with invariant constraints (§10.2 subset + `idempotency_keys` + `outbox_events`), `POST /reservations/seats` (conditional `UPDATE`, idempotency row first, outbox row in the same transaction), seat map from MySQL, `GET /reservations/{id}`, user release (idempotent by state, §13), expiry poller (§9.3, per-row transactions). Compose with MySQL 8.4 + Redis 7.4. | 86 tests on Testcontainers MySQL; `SeatContentionIT`: 200 concurrent requests for one seat → exactly one `201`, 199 × `409`, SQL invariants hold, 5 repetitions per run |
+
+S1 temporary shortcuts (listed in the README): `X-User-Id` header instead of JWT; dev-only seed instead of event-service; outbox rows not yet published; no Redis gate yet (MySQL alone decides and absorbs contention).
 
 If ADR files are written later, they map from this log as: ADR-001 ← DD-01 · ADR-002 ← DD-03/DD-11 · ADR-003 ← DD-12/DD-13 · ADR-004 ← DD-03 · ADR-005 ← DD-04 · ADR-006 ← DD-22 · ADR-007 ← DD-15 · ADR-008 ← DD-02/DD-18/DD-19 · ADR-009 ← DD-10 · ADR-010 ← DD-05 · ADR-011 ← DD-14.
 
