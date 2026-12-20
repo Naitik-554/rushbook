@@ -121,6 +121,53 @@ public class ReservationDao {
             .update();
     }
 
+    /** By id only, for system actors (expiry). User-facing reads use {@link #findByIdAndUser}. */
+    public Optional<Reservation> findById(UUID id) {
+        return jdbc.sql("""
+                        SELECT id, user_id, type, scope_id, quantity, amount_minor, currency, status, release_reason,
+                               order_id, expires_at, idempotency_key, version, created_at, updated_at
+                          FROM reservations
+                         WHERE id = :id""")
+                .param("id", toBytes(id))
+                .query(ReservationDao::mapReservation)
+                .optional();
+    }
+
+    /**
+     * Ids of active reservations past {@code cutoff}, oldest first, at most {@code limit} (design doc §9.3).
+     * A plain read, served by index {@code ix_expiry (status, expires_at)}. It only proposes
+     * candidates: the result is stale as soon as it returns, so {@link #expire} re-checks everything.
+     */
+    public List<UUID> findExpiredCandidates(Instant cutoff, int limit) {
+        return jdbc.sql("""
+            SELECT id from reservations
+                WHERE status IN ('HELD', 'PAYMENT_PENDING') AND expires_at < :cutoff
+                ORDER BY expires_at
+                LIMIT :limit
+            """)
+            .param("cutoff", toUtcDateTime(cutoff))
+            .param("limit", limit)
+            .query((rs, n) -> toUuid(rs.getBytes("id")))
+            .list();
+    }
+
+    /**
+     * The expiry side of the single arbiter (design doc §9.1, DD-10): returns 1 if this call expired
+     * the reservation, else 0. Repeats {@code expires_at < :cutoff} because checkout may have extended
+     * the hold after the candidate read; the WHERE is evaluated on the latest committed row under its lock.
+     */
+    public int expire(UUID id, Instant cutoff, Instant now) {
+        return jdbc.sql("""
+                        UPDATE reservations
+                            SET status = 'RELEASED', release_reason = 'EXPIRED', version = version + 1, updated_at = :now
+                            WHERE id = :id AND status IN ('HELD', 'PAYMENT_PENDING') AND expires_at < :cutoff
+                        """)
+            .param("id", toBytes(id))
+            .param("now", toUtcDateTime(now))
+            .param("cutoff", toUtcDateTime(cutoff))
+            .update();
+    }
+
     /** Seats this reservation currently holds (active rows only). */
     public List<UUID> findActiveSeatIds(UUID reservationId) {
         return jdbc.sql("""

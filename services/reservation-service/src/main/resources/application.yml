@@ -24,6 +24,7 @@ rushbook:
     hold-duration: 5m
     max-seats-per-reservation: 6
     expiry:
+      enabled: true
       poll-interval: 5s
       batch-size: 500
       grace: 30s

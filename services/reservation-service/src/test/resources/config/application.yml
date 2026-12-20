@@ -1,0 +1,6 @@
+# Test-only overrides. Spring Boot loads classpath:/config/application.yml IN ADDITION to
+# classpath:/application.yml, with higher precedence.
+rushbook:
+  reservation:
+    expiry:
+      enabled: false   # tests call ExpiryService.expireDue(now) directly with a chosen "now"

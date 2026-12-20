@@ -21,7 +21,14 @@ public record ReservationProperties(
         @Min(1) @Max(6) int maxSeatsPerReservation,
         @NotNull @Valid Expiry expiry) {
 
+    /**
+     * @param enabled      run the expiry poller in this instance (false in tests, which call ExpiryService directly)
+     * @param pollInterval delay between the end of one poll and the start of the next
+     * @param batchSize    max candidates per poll
+     * @param grace        extra time after expires_at, so in-flight payment callbacks land first (§9.2)
+     */
     public record Expiry(
+            boolean enabled,
             @NotNull Duration pollInterval,
             @Min(1) @Max(5000) int batchSize,
             @NotNull Duration grace) {

@@ -19,8 +19,13 @@ public class ReservationFixtures {
     }
 
     public UUID insert(UUID userId, UUID eventId, String status, String releaseReason) {
+        return insert(userId, eventId, status, releaseReason, LocalDateTime.of(2026, 12, 19, 10, 5));
+    }
+
+    /** @param expiresAt UTC; created_at is set 5 minutes earlier */
+    public UUID insert(UUID userId, UUID eventId, String status, String releaseReason, LocalDateTime expiresAt) {
         UUID id = ids.newId();
-        LocalDateTime now = LocalDateTime.of(2026, 12, 19, 10, 0);
+        LocalDateTime now = expiresAt.minusMinutes(5);
         jdbc.sql("""
                         INSERT INTO reservations (id, user_id, type, scope_id, quantity, amount_minor, currency, status,
                                                   release_reason, order_id, expires_at, idempotency_key,
@@ -33,7 +38,7 @@ public class ReservationFixtures {
                 .param("status", status)
                 .param("reason", releaseReason)
                 .param("orderId", "PAYMENT_PENDING".equals(status) ? JdbcTypes.toBytes(ids.newId()) : null)
-                .param("expires", now.plusMinutes(5))
+                .param("expires", expiresAt)
                 .param("key", UUID.randomUUID().toString())
                 .param("now", now)
                 .update();
