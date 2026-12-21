@@ -27,11 +27,14 @@ Booking systems are easy at low traffic and hard during a ticket drop or flash s
 | The seat | `HELD`, owned by that reservation |
 | Active `reservation_seats` rows | 1 |
 | `ReservationHeld` outbox events | 1 |
-| Idempotency rows | 1 — the 199 losers rolled back completely |
+| Idempotency rows | 1 — the 199 losers were stopped by the Redis gate (or rolled back) and left nothing behind |
 
 The test repeats 5 times per run with a fresh event and seat each time.
 
-**How one winner is chosen** — the database decides, not application code:
+**How one winner is chosen** — Redis filters, the database decides:
+
+1. **Redis gate** (`reserve_seats.lua`, one atomic script): if any requested seat key `seat:{event:section}:seatId` exists → `409` at once, no DB write. Otherwise all seat keys are set to the new reservation id (all or none) and the request goes on.
+2. **MySQL decides** with a conditional update. Redis is never trusted for correctness:
 
 ```sql
 UPDATE event_seats
@@ -40,28 +43,38 @@ UPDATE event_seats
 -- affected rows must equal the number of seats, otherwise the whole transaction rolls back → 409
 ```
 
+If Redis was stale (keys lost in a failover) and lets a loser through, this `UPDATE` matches fewer rows → `409`; the loser's Redis keys are removed with compare-and-delete (`release_seats.lua` deletes a key only if it still holds that reservation id) and `rushbook_db_guard_rejections_total` counts the drift. Redis unreachable → `503 INVENTORY_UNAVAILABLE` with `Retry-After`, nothing allocated (fail closed, DD-11).
+
 InnoDB locks the row for the first writer; every other transaction waits, then re-checks `status = 'AVAILABLE'` against the committed row and matches 0 rows. Unique keys on generated columns and `CHECK` constraints back this up (one active hold per user per event, one active hold per seat, a seat is `AVAILABLE` exactly when it has no owner).
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant R as reservation-service
+    participant RD as Redis
     participant DB as MySQL (rb_reservation)
     C->>R: POST /api/v1/reservations/seats (X-User-Id, Idempotency-Key)
     R->>DB: SELECT idempotency_keys (replay?)
     R->>DB: SELECT event_seats (validate selection, prices)
+    R->>RD: EVAL reserve_seats.lua
+    alt any seat key exists
+        RD-->>R: CONFLICT [seats]
+        R-->>C: 409 SEAT_UNAVAILABLE (no DB write)
+    end
+    RD-->>R: OK (seat keys = reservationId, TTL expires_at + 2 min)
     R->>DB: BEGIN · INSERT idempotency_keys
     R->>DB: UPDATE event_seats ... WHERE status='AVAILABLE'
     alt affected rows = seats requested
         R->>DB: INSERT reservations, reservation_seats, outbox_events · COMMIT
         R-->>C: 201 {reservationId, expiresAt, amountMinor, currency}
-    else fewer rows
+    else fewer rows (Redis was stale)
         R->>DB: ROLLBACK
+        R->>RD: EVAL release_seats.lua (compare-and-delete own keys)
         R-->>C: 409 SEAT_UNAVAILABLE {seats: [...]}
     end
 ```
 
-Also covered by integration tests (Testcontainers, real MySQL 8.4 — no H2):
+Also covered by integration tests (Testcontainers, real MySQL 8.4 and Redis 7.4 — no H2, no fakes):
 
 | Behaviour | Test |
 |---|---|
@@ -71,6 +84,9 @@ Also covered by integration tests (Testcontainers, real MySQL 8.4 — no H2):
 | Expiry after hold + 30 s grace frees seats and emits `ReservationReleased(EXPIRED)`; two pollers racing release each hold exactly once | `ExpiryServiceIT` |
 | Conditional updates in isolation (hold, release, expire, candidate query) | `SeatDaoIT`, `ReservationDaoIT`, `ExpiryDaoIT` |
 | The schema itself rejects invalid states | `SchemaInvariantsIT` |
+| Lua gate: all-or-none take, conflict lists taken seats, replay before conflict, `PXAT` expiry, compare-and-delete release, one cluster slot per section | `SeatGateIT` |
+| Redis says taken → `409` with no DB write; Redis lost the keys → MySQL still rejects (`409`, no double booking); release frees Redis keys after commit | `RedisGateIT` |
+| Redis unreachable → `503 INVENTORY_UNAVAILABLE` + `Retry-After`, nothing written (DD-11) | `RedisDownIT` |
 
 ## Run it locally
 
@@ -83,7 +99,7 @@ cp infrastructure/docker/.env.example infrastructure/docker/.env      # then cha
 docker compose -f infrastructure/docker/compose.yml up -d
 ```
 
-**2. Build and run all tests** (tests start their own MySQL container; Compose is not needed for them)
+**2. Build and run all tests** (tests start their own MySQL and Redis containers; Compose is not needed for them, Docker is)
 
 ```bash
 ./mvnw -pl services/reservation-service -am verify          # Git Bash / macOS / Linux
@@ -136,7 +152,8 @@ Errors are RFC 9457 Problem Details with a stable `code` (`SEAT_UNAVAILABLE`, `I
 | **No authentication**: the caller's id comes from an `X-User-Id` header | JWT from auth-service, checked at the gateway and in the service (S2) |
 | **Seed data instead of event-service**: a dev-only Flyway location seeds `event_seats` (reservation-service owns that table, DD-02) | `EventPublished` + inventory snapshot from event-service (S3) |
 | **Outbox rows are written but not published** | Polling publisher → Kafka (S3) |
-| **No Redis gate yet**: every request reaches MySQL; the seat map is read from MySQL | Lua gate + seat-map hash in Redis; MySQL stays the decider (S2) |
+| **Seat map still read from MySQL**: the Redis `seatmap` hash is written by the Lua scripts but not read yet; no `seatcount` / availability endpoint (needs a loader from `event_seats`, otherwise counts start at 0) | Loader + `seatcount` + `GET /events/{id}/availability` + Redis-backed seat map with 1 s cache (next slice, DD-06) |
+| **No Redis warm-up or repair job**: after a Redis restart the gate is empty and MySQL rejects stale winners until holds end | Warm-up before HOT on-sales and repair pass from `event_seats` (Phase 5) |
 | **Seats only**: no flash-sale quantities, checkout or payment (`PAYMENT_PENDING` exists only in tests) | S3–S5 |
 | **Idempotency keys are never purged** | 24-hour retention job |
 | **Concurrency test raises Tomcat `accept-count` to 500**: 200 brand-new connections at once overflow the default backlog of 100 on a single machine | Production traffic arrives through the gateway's pooled connections |
