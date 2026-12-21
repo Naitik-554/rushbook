@@ -14,6 +14,7 @@ import com.rushbook.reservation.dao.JdbcTypes;
 import com.rushbook.reservation.fixtures.ReservationFixtures;
 import com.rushbook.reservation.fixtures.SeatFixtures;
 import com.rushbook.reservation.support.MySqlTestcontainer;
+import com.rushbook.reservation.support.RedisTestcontainer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -28,7 +29,7 @@ import org.springframework.test.web.servlet.ResultActions;
 /** POST /api/v1/reservations/{id}/release and GET /api/v1/reservations/{id} (Task 4). */
 @SpringBootTest
 @AutoConfigureMockMvc
-@Import(MySqlTestcontainer.class)
+@Import({MySqlTestcontainer.class, RedisTestcontainer.class})
 class ReleaseReservationIT {
 
     @Autowired

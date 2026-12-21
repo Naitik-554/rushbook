@@ -9,10 +9,16 @@ import com.rushbook.reservation.dao.SeatDao;
 import com.rushbook.reservation.dto.event.ReservationReleasedPayload;
 import com.rushbook.reservation.model.ReleaseReason;
 import com.rushbook.reservation.model.Reservation;
+import com.rushbook.reservation.model.Seat;
+import com.rushbook.reservation.redis.SeatGate;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
  * Side effects of a release, shared by user release (Task 4) and expiry (Task 5). Call it only
@@ -21,16 +27,20 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class InventoryReleaser {
 
+    private static final Logger log = LoggerFactory.getLogger(InventoryReleaser.class);
+
     static final String RESERVATION_RELEASED = "ReservationReleased";
 
     private final SeatDao seatDao;
     private final ReservationDao reservationDao;
     private final OutboxWriter outbox;
+    private final SeatGate gate;
 
-    public InventoryReleaser(SeatDao seatDao, ReservationDao reservationDao, OutboxWriter outbox) {
+    public InventoryReleaser(SeatDao seatDao, ReservationDao reservationDao, OutboxWriter outbox, SeatGate gate) {
         this.seatDao = seatDao;
         this.reservationDao = reservationDao;
         this.outbox = outbox;
+        this.gate = gate;
     }
 
     /** MANDATORY: must join the transaction that released the reservation row, or the effects could commit alone. */
@@ -45,10 +55,34 @@ public class InventoryReleaser {
                         + " seats but only " + freed + " were released");
             }
             reservationDao.deactivateSeats(reservation.id());
+            freeSeatKeysAfterCommit(reservation, seatIds);
         }
         outbox.appendReservationEvent(reservation.id(), RESERVATION_RELEASED, 1,
                 new ReservationReleasedPayload(reservation.userId(), reservation.type().name(),
                         reservation.scopeId(), reservation.quantity(), reason.name(), seatIds),
                 now);
+    }
+
+    /**
+     * Redis follows MySQL: the seat keys are freed only once the release has committed (design doc §9.3).
+     * Before the commit, freeing them could let a newcomer through the gate while our seats are still HELD
+     * (safe, the guard rejects, but wasted work); a rollback would leave Redis freer than MySQL.
+     * A Redis failure here is logged, not thrown: the key TTL is the backstop.
+     */
+    private void freeSeatKeysAfterCommit(Reservation reservation, List<UUID> seatIds) {
+        String sectionId = seatDao.findSeats(reservation.scopeId(), seatIds).stream()
+                .map(Seat::sectionId).findFirst().orElseThrow();
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                try {
+                    gate.release(reservation.scopeId(), sectionId, reservation.userId(),
+                            reservation.idempotencyKey(), reservation.id(), seatIds);
+                } catch (RuntimeException ex) {
+                    log.warn("Redis release failed, seat keys expire by TTL reservationId={} cause={}",
+                            reservation.id(), ex.getClass().getSimpleName());
+                }
+            }
+        });
     }
 }

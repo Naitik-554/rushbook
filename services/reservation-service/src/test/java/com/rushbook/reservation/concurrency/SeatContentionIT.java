@@ -23,6 +23,7 @@ import java.util.stream.Collectors;
 import com.rushbook.reservation.dao.JdbcTypes;
 import com.rushbook.reservation.fixtures.SeatFixtures;
 import com.rushbook.reservation.support.MySqlTestcontainer;
+import com.rushbook.reservation.support.RedisTestcontainer;
 import org.junit.jupiter.api.RepeatedTest;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -39,7 +40,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 // connections arriving at once overflow it and the OS refuses the rest (ConnectException).
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = "server.tomcat.accept-count=500")
-@Import(MySqlTestcontainer.class)
+@Import({MySqlTestcontainer.class, RedisTestcontainer.class})
 class SeatContentionIT {
 
     static final int THREADS = 200;

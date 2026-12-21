@@ -30,6 +30,12 @@
             <artifactId>spring-boot-starter-actuator</artifactId>
         </dependency>
 
+        <!-- Redis gate (design doc §3, §5.2): Lettuce client + Lua scripts in src/main/resources/redis/ -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-redis</artifactId>
+        </dependency>
+
         <!-- Persistence: plain SQL through JdbcClient, HikariCP, transactions -->
         <dependency>
             <groupId>org.springframework.boot</groupId>

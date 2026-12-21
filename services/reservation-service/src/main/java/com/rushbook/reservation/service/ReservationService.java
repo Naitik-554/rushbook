@@ -22,14 +22,27 @@ import com.rushbook.reservation.model.Reservation;
 import com.rushbook.reservation.model.ReservationStatus;
 import com.rushbook.reservation.model.Seat;
 import com.rushbook.reservation.model.SeatSelection;
+import com.rushbook.reservation.redis.GateDecision;
+import com.rushbook.reservation.redis.SeatGate;
 import com.rushbook.reservation.util.IdGenerator;
 
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
-/** Seat reservation use cases. The transaction boundary lives here (design doc §5.2, DB part). */
+/**
+ * Seat reservation use cases (design doc §5.2). Reserve runs the Redis gate first, OUTSIDE any
+ * transaction, then the MySQL part in one transaction. Redis gates, MySQL decides.
+ */
 @Service
 public class ReservationService {
+
+    private static final Logger log = LoggerFactory.getLogger(ReservationService.class);
 
     static final String RESERVE_SEATS_SCOPE = "POST /api/v1/reservations/seats";
     static final String RESERVATION_HELD = "ReservationHeld";
@@ -42,10 +55,15 @@ public class ReservationService {
     private final IdGenerator ids;
     private final Clock clock;
     private final ReservationProperties properties;
+    private final SeatGate gate;
+    private final TransactionTemplate transactions;
+    private final Counter gateRejections;
+    private final Counter dbGuardRejections;
 
     public ReservationService(SeatDao seatDao, ReservationDao reservationDao, IdempotencyService idempotency,
                               OutboxWriter outbox, InventoryReleaser inventory, IdGenerator ids, Clock clock,
-                              ReservationProperties properties) {
+                              ReservationProperties properties, SeatGate gate,
+                              PlatformTransactionManager transactionManager, MeterRegistry meters) {
         this.seatDao = seatDao;
         this.reservationDao = reservationDao;
         this.idempotency = idempotency;
@@ -54,21 +72,27 @@ public class ReservationService {
         this.ids = ids;
         this.clock = clock;
         this.properties = properties;
+        this.gate = gate;
+        this.transactions = new TransactionTemplate(transactionManager);
+        // Design doc §16: gate rejections = contention absorbed; DB guard rejections = Redis drift signal (~0).
+        this.gateRejections = Counter.builder("rushbook.redis.gate.rejections").tag("type", "seat")
+                .description("Requests rejected by the Redis gate").register(meters);
+        this.dbGuardRejections = Counter.builder("rushbook.db.guard.rejections").tag("type", "seat")
+                .description("Redis winners rejected by the MySQL guard (Redis drift)").register(meters);
     }
 
     /**
-     * Reserves 1-6 seats of one section in ONE transaction (design doc §5.2 DB part, §13).
+     * Reserves 1-6 seats of one section (design doc §5.2, §13).
      *
      * <ol>
      *   <li>Replay: same user + key + request returns the stored response (200); a different request is 422.</li>
      *   <li>Validate the selection (shape only; availability is decided by the UPDATE, never by the read).</li>
-     *   <li>Insert the idempotency row first, then the conditional UPDATE on {@code event_seats}: affected
-     *       rows must equal the number of seats, otherwise throw, which rolls everything back.</li>
-     *   <li>Insert reservation + reservation_seats + outbox(ReservationHeld); commit; 201.</li>
+     *   <li>Redis gate ({@code reserve_seats.lua}), no transaction open: CONFLICT is a 409 without any DB write.
+     *       Redis unreachable throws, which becomes 503 (DD-11: fail closed, no DB-only fallback).</li>
+     *   <li>MySQL decides in ONE transaction ({@link #persist}). If it rejects a seat Redis let through,
+     *       Redis was stale: count it, compensate with compare-and-delete, answer 409.</li>
      * </ol>
-     * Any RuntimeException rolls the whole transaction back (Spring's default rollback rule).
      */
-    @Transactional
     public ReservationResult reserveSeats(UUID userId, String idempotencyKey, ReserveSeatsRequest request) {
         UUID eventId = request.eventId();
         List<UUID> seatIds = request.seatIds();
@@ -84,12 +108,59 @@ public class ReservationService {
             return ReservationResult.replayed(replay.get());
         }
 
-        // ── B. Load, validate, build, claim the key ──────────────────────────
+        // ── B. Load, validate, build ─────────────────────────────────────────
         List<Seat> seats = SeatSelection.validate(seatIds,
                 seatDao.findSeats(eventId, seatIds), properties.maxSeatsPerReservation());
         Reservation reservation = Reservation.holdSeats(ids.newId(), userId, eventId, seats,
                 idempotencyKey, clock.instant(), properties.holdDuration());
         ReservationResponse response = ReservationResponse.of(reservation, seats);
+        String sectionId = seats.getFirst().sectionId();
+
+        // ── C. Redis gate: reject losers without touching MySQL ──────────────
+        GateDecision decision = gate.reserve(eventId, sectionId, userId, idempotencyKey, reservation.id(), seatIds,
+                reservation.expiresAt().plus(properties.gate().seatKeyGrace()), properties.gate().idempotencyTtl());
+        if (decision.outcome() == GateDecision.Outcome.CONFLICT) {
+            gateRejections.increment();
+            throw new SeatUnavailableException(decision.takenSeats());
+        }
+        // REPLAY: Redis saw this key, but only MySQL knows the outcome. Run the DB part without our own
+        // seat keys: its idempotency row waits for the first request and replays it (or decides afresh
+        // if that one rolled back). OK: the seat keys now carry our reservation id.
+        boolean tookSeatKeys = decision.outcome() == GateDecision.Outcome.OK;
+
+        // ── D. MySQL decides ─────────────────────────────────────────────────
+        ReservationResult result;
+        try {
+            result = transactions.execute(tx -> persist(userId, idempotencyKey, fingerprint, reservation, seats,
+                    response));
+        } catch (SeatUnavailableException e) {
+            if (tookSeatKeys) {
+                dbGuardRejections.increment();
+                log.warn("DB guard rejected a Redis gate winner (Redis drift) reservationId={} eventId={} seats={}",
+                        reservation.id(), eventId, e.properties().get("seats"));
+                compensate(reservation, sectionId, seatIds);
+            }
+            throw e;
+        } catch (RuntimeException e) {
+            if (tookSeatKeys) {
+                compensate(reservation, sectionId, seatIds);
+            }
+            throw e;
+        }
+        if (tookSeatKeys && result.replayed()) {
+            compensate(reservation, sectionId, seatIds);   // a concurrent duplicate won the key row: drop our keys
+        }
+        return result;
+    }
+
+    /**
+     * The DB part of reserve, in ONE transaction: idempotency row, conditional UPDATE, inserts.
+     * Any RuntimeException rolls the whole transaction back.
+     */
+    private ReservationResult persist(UUID userId, String idempotencyKey, byte[] fingerprint,
+                                      Reservation reservation, List<Seat> seats, ReservationResponse response) {
+        UUID eventId = reservation.scopeId();
+        List<UUID> seatIds = seats.stream().map(Seat::seatId).toList();
 
         // Key row FIRST: a concurrent duplicate blocks here and then replays,
         // instead of blocking on the seats and getting a false 409.
@@ -101,7 +172,6 @@ public class ReservationService {
                     .orElseThrow());
         }
 
-        // ── C. The guard, then persist ───────────────────────────────────────
         // MySQL decides: all seats or none. Throwing rolls back everything above, key row included.
         int held = seatDao.holdSeats(eventId, seatIds, reservation.id());
         if (held != seats.size()) {
@@ -112,9 +182,20 @@ public class ReservationService {
         outbox.appendReservationEvent(reservation.id(), RESERVATION_HELD, 1,
                 new ReservationHeldPayload(userId, reservation.type().name(), reservation.scopeId(),
                         reservation.quantity(), reservation.amountMinor(), reservation.currency(),
-                        reservation.expiresAt(), seats.stream().map(Seat::seatId).toList()),
+                        reservation.expiresAt(), seatIds),
                 reservation.createdAt());
         return ReservationResult.created(response);
+    }
+
+    /** Best effort: a Redis failure here must not hide the real outcome. The key TTL is the backstop (§9.3). */
+    private void compensate(Reservation reservation, String sectionId, List<UUID> seatIds) {
+        try {
+            gate.release(reservation.scopeId(), sectionId, reservation.userId(), reservation.idempotencyKey(),
+                    reservation.id(), seatIds);
+        } catch (RuntimeException ex) {
+            log.warn("Redis compensation failed, seat keys expire by TTL reservationId={} cause={}",
+                    reservation.id(), ex.getClass().getSimpleName());
+        }
     }
 
     @Transactional(readOnly = true)

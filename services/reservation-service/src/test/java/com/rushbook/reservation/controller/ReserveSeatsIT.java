@@ -15,6 +15,7 @@ import java.util.stream.Collectors;
 import com.rushbook.reservation.dao.JdbcTypes;
 import com.rushbook.reservation.fixtures.SeatFixtures;
 import com.rushbook.reservation.support.MySqlTestcontainer;
+import com.rushbook.reservation.support.RedisTestcontainer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -33,7 +34,7 @@ import org.springframework.test.web.servlet.ResultActions;
  */
 @SpringBootTest
 @AutoConfigureMockMvc
-@Import(MySqlTestcontainer.class)
+@Import({MySqlTestcontainer.class, RedisTestcontainer.class})
 class ReserveSeatsIT {
 
     static final String PATH = "/api/v1/reservations/seats";

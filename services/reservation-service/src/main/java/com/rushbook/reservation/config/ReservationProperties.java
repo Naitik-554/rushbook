@@ -19,7 +19,8 @@ import org.springframework.validation.annotation.Validated;
 public record ReservationProperties(
         @NotNull Duration holdDuration,
         @Min(1) @Max(6) int maxSeatsPerReservation,
-        @NotNull @Valid Expiry expiry) {
+        @NotNull @Valid Expiry expiry,
+        @NotNull @Valid Gate gate) {
 
     /**
      * @param enabled      run the expiry poller in this instance (false in tests, which call ExpiryService directly)
@@ -32,5 +33,16 @@ public record ReservationProperties(
             @NotNull Duration pollInterval,
             @Min(1) @Max(5000) int batchSize,
             @NotNull Duration grace) {
+    }
+
+    /**
+     * Redis seat gate (design doc §5.2, §11). Redis only gates; MySQL decides.
+     *
+     * @param seatKeyGrace   seat key TTL is {@code expires_at + seatKeyGrace}: a backstop, never shorter than the hold
+     * @param idempotencyTtl TTL of the {@code idem:} fast-path key
+     */
+    public record Gate(
+            @NotNull Duration seatKeyGrace,
+            @NotNull Duration idempotencyTtl) {
     }
 }

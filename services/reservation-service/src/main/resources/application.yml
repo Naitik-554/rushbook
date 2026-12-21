@@ -15,6 +15,13 @@ spring:
       transaction-isolation: TRANSACTION_READ_COMMITTED   # DD-18, set by the app, not left to the server
   flyway:
     locations: classpath:db/migration
+  data:
+    redis:
+      host: ${RB_REDIS_HOST:localhost}
+      port: ${RB_REDIS_PORT:6379}
+      password: ${RB_REDIS_PASSWORD:}
+      connect-timeout: 500ms   # DD-11: fail closed fast (503) instead of queueing requests behind a dead Redis
+      timeout: 500ms
   mvc:
     problemdetails:
       enabled: true          # RFC 9457 bodies for Spring's own errors (404, 405, 415 ...)
@@ -23,6 +30,9 @@ rushbook:
   reservation:
     hold-duration: 5m
     max-seats-per-reservation: 6
+    gate:
+      seat-key-grace: 2m       # seat key TTL = expires_at + 2 min, never shorter than the DB hold (§9.2)
+      idempotency-ttl: 24h     # idem:{e:sec}:<userId>:<key> fast path (§11)
     expiry:
       enabled: true
       poll-interval: 5s

@@ -18,6 +18,7 @@ import com.rushbook.reservation.dto.ReservationResponse;
 import com.rushbook.reservation.dto.ReserveSeatsRequest;
 import com.rushbook.reservation.fixtures.SeatFixtures;
 import com.rushbook.reservation.support.MySqlTestcontainer;
+import com.rushbook.reservation.support.RedisTestcontainer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -30,7 +31,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
  * moved by passing a later "now" to expireDue, so no test sleeps for 5 minutes.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.NONE)
-@Import(MySqlTestcontainer.class)
+@Import({MySqlTestcontainer.class, RedisTestcontainer.class})
 class ExpiryServiceIT {
 
     static final Duration GRACE = Duration.ofSeconds(30);
