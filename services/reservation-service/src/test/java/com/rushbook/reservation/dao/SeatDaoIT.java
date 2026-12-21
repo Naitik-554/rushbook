@@ -2,6 +2,7 @@ package com.rushbook.reservation.dao;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.rushbook.data.JdbcTypes;
 import java.util.List;
 import java.util.UUID;
 

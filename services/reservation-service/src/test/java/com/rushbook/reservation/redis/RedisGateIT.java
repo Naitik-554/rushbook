@@ -11,7 +11,7 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 
 import com.jayway.jsonpath.JsonPath;
-import com.rushbook.reservation.dao.JdbcTypes;
+import com.rushbook.data.JdbcTypes;
 import com.rushbook.reservation.fixtures.SeatFixtures;
 import com.rushbook.reservation.support.MySqlTestcontainer;
 import com.rushbook.reservation.support.RedisTestcontainer;

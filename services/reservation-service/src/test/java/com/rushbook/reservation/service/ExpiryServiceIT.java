@@ -13,7 +13,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
-import com.rushbook.reservation.dao.JdbcTypes;
+import com.rushbook.data.JdbcTypes;
 import com.rushbook.reservation.dto.ReservationResponse;
 import com.rushbook.reservation.dto.ReserveSeatsRequest;
 import com.rushbook.reservation.fixtures.SeatFixtures;

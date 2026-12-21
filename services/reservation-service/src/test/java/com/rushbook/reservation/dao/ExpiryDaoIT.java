@@ -2,6 +2,7 @@ package com.rushbook.reservation.dao;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.rushbook.data.JdbcTypes;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.List;

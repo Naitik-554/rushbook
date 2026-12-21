@@ -1,9 +1,9 @@
 package com.rushbook.reservation.dao;
 
-import static com.rushbook.reservation.dao.JdbcTypes.toBytes;
-import static com.rushbook.reservation.dao.JdbcTypes.toInstant;
-import static com.rushbook.reservation.dao.JdbcTypes.toUtcDateTime;
-import static com.rushbook.reservation.dao.JdbcTypes.toUuid;
+import static com.rushbook.data.JdbcTypes.toBytes;
+import static com.rushbook.data.JdbcTypes.toInstant;
+import static com.rushbook.data.JdbcTypes.toUtcDateTime;
+import static com.rushbook.data.JdbcTypes.toUuid;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;

@@ -1,13 +1,14 @@
 package com.rushbook.reservation.dao;
 
-import static com.rushbook.reservation.dao.JdbcTypes.toBytes;
-import static com.rushbook.reservation.dao.JdbcTypes.toUuid;
+import static com.rushbook.data.JdbcTypes.toBytes;
+import static com.rushbook.data.JdbcTypes.toUuid;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.List;
 import java.util.UUID;
 
+import com.rushbook.data.JdbcTypes;
 import com.rushbook.reservation.model.Seat;
 import com.rushbook.reservation.model.SeatStatus;
 

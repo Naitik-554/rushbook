@@ -5,7 +5,7 @@ High-concurrency ticketing + flash-sale platform (District-style, 10M-user targe
 
 ## Status
 
-Phase 0 (skeleton) done. Modules are added phase by phase — see design doc §22. Commands marked *(Phase 1+)* do not work yet.
+Done (design doc §22.1): S1 `reservation-service` (seat reserve, release, expiry, seat map), Redis seat gate (Lua, compare-and-delete), shared `libs/` (data, contracts, web-common, idempotency, outbox) — 114 tests. Other modules are added phase by phase. Commands marked *(Phase 1+)* need modules that do not exist yet.
 
 ## Toolchain
 
@@ -17,16 +17,17 @@ Phase 0 (skeleton) done. Modules are added phase by phase — see design doc §2
 
 ```bash
 ./mvnw -q validate                                   # toolchain + POM checks
-./mvnw verify                                        # build + unit + integration tests (Phase 1+)
-./mvnw -pl services/<svc> -am verify                 # one service and its libs (Phase 1+)
-./mvnw -pl services/<svc> spring-boot:run            # run one service (Phase 1+)
-docker compose -f infrastructure/docker/compose.yml up -d   # MySQL, Redis, Kafka, Prometheus, Grafana (Phase 1+)
+./mvnw verify                                        # build + unit + integration tests
+./mvnw -pl services/<svc> -am verify                 # one service and its libs
+./mvnw -pl services/<svc> spring-boot:run -Dspring-boot.run.profiles=dev   # run one service (env vars from infrastructure/docker/.env)
+docker compose -f infrastructure/docker/compose.yml up -d   # MySQL + Redis now; Kafka, Prometheus, Grafana (Phase 1+)
 ```
 
 ## Module map
 
 | Path | Purpose | Port |
 |---|---|---|
+| `libs/rushbook-data` | UUIDv7 `IdGenerator`, `JdbcTypes` (`BINARY(16)`, UTC `DATETIME(6)`) | — |
 | `libs/rushbook-contracts` | Kafka event records + JSON Schemas + contract tests | — |
 | `libs/rushbook-web-common` | Problem Details, tracing/correlation, security config | — |
 | `libs/rushbook-outbox` | Outbox table + polling publisher | — |
@@ -44,7 +45,7 @@ docker compose -f infrastructure/docker/compose.yml up -d   # MySQL, Redis, Kafk
 | `load-tests/` | JMeter plans, invariant SQL (`verify/`) | |
 | `docs/` | design doc, architecture, adr, api, performance results | |
 
-Service package layout: `api` · `application` · `domain` · `infra/{redis,db,kafka,...}` · `scheduler` · `config`. Business rules live in `domain`/`application`, never in controllers or infra.
+Service package layout: `controller` · `dto` · `model` · `service` · `dao` · `exception` · `scheduler` · `config` · `util` (+ `redis`, `kafka` when used). Dependencies point one way: controller → service → dao; `model` depends on no other layer (it may throw `exception` types). Business rules live in `model` (state transitions) and `service` (use cases, `@Transactional` boundary), never in controllers or daos.
 
 ## Non-negotiable invariants
 
@@ -75,4 +76,4 @@ Service package layout: `api` · `application` · `domain` · `infra/{redis,db,k
 
 ## Git
 
-Conventional Commits (`feat(reservation): ...`). Commit only when asked.
+Conventional Commits (`feat(reservation): ...`). Commit only when asked. No AI attribution: never add `Co-Authored-By` Claude trailers or "Generated with Claude Code" lines to commits or PRs.

@@ -55,9 +55,22 @@
             <scope>runtime</scope>
         </dependency>
 
+        <!-- Shared infrastructure libs (libs/): ids + JDBC types, Problem Details, idempotency, outbox -->
         <dependency>
-            <groupId>com.fasterxml.uuid</groupId>
-            <artifactId>java-uuid-generator</artifactId>
+            <groupId>com.rushbook</groupId>
+            <artifactId>rushbook-data</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.rushbook</groupId>
+            <artifactId>rushbook-web-common</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.rushbook</groupId>
+            <artifactId>rushbook-idempotency</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.rushbook</groupId>
+            <artifactId>rushbook-outbox</artifactId>
         </dependency>
 
         <!-- Tests: JUnit 5, AssertJ, MockMvc; real MySQL via Testcontainers (no H2) -->

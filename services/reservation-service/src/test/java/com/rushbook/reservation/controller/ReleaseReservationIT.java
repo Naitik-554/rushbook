@@ -10,7 +10,7 @@ import java.util.List;
 import java.util.UUID;
 
 import com.jayway.jsonpath.JsonPath;
-import com.rushbook.reservation.dao.JdbcTypes;
+import com.rushbook.data.JdbcTypes;
 import com.rushbook.reservation.fixtures.ReservationFixtures;
 import com.rushbook.reservation.fixtures.SeatFixtures;
 import com.rushbook.reservation.support.MySqlTestcontainer;

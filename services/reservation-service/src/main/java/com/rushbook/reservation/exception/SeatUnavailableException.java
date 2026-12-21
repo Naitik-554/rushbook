@@ -1,5 +1,7 @@
 package com.rushbook.reservation.exception;
 
+import com.rushbook.web.problem.BusinessException;
+
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;

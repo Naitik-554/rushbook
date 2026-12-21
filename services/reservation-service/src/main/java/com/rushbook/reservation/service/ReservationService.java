@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import com.rushbook.idempotency.IdempotencyService;
 import com.rushbook.reservation.config.ReservationProperties;
 import com.rushbook.reservation.dao.ReservationDao;
 import com.rushbook.reservation.dao.SeatDao;
@@ -24,7 +25,7 @@ import com.rushbook.reservation.model.Seat;
 import com.rushbook.reservation.model.SeatSelection;
 import com.rushbook.reservation.redis.GateDecision;
 import com.rushbook.reservation.redis.SeatGate;
-import com.rushbook.reservation.util.IdGenerator;
+import com.rushbook.data.IdGenerator;
 
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -50,7 +51,7 @@ public class ReservationService {
     private final SeatDao seatDao;
     private final ReservationDao reservationDao;
     private final IdempotencyService idempotency;
-    private final OutboxWriter outbox;
+    private final ReservationEvents events;
     private final InventoryReleaser inventory;
     private final IdGenerator ids;
     private final Clock clock;
@@ -61,13 +62,13 @@ public class ReservationService {
     private final Counter dbGuardRejections;
 
     public ReservationService(SeatDao seatDao, ReservationDao reservationDao, IdempotencyService idempotency,
-                              OutboxWriter outbox, InventoryReleaser inventory, IdGenerator ids, Clock clock,
+                              ReservationEvents events, InventoryReleaser inventory, IdGenerator ids, Clock clock,
                               ReservationProperties properties, SeatGate gate,
                               PlatformTransactionManager transactionManager, MeterRegistry meters) {
         this.seatDao = seatDao;
         this.reservationDao = reservationDao;
         this.idempotency = idempotency;
-        this.outbox = outbox;
+        this.events = events;
         this.inventory = inventory;
         this.ids = ids;
         this.clock = clock;
@@ -179,7 +180,7 @@ public class ReservationService {
         }
         reservationDao.insert(reservation);
         reservationDao.insertSeats(reservation, seats);
-        outbox.appendReservationEvent(reservation.id(), RESERVATION_HELD, 1,
+        events.append(reservation.id(), RESERVATION_HELD, 1,
                 new ReservationHeldPayload(userId, reservation.type().name(), reservation.scopeId(),
                         reservation.quantity(), reservation.amountMinor(), reservation.currency(),
                         reservation.expiresAt(), seatIds),

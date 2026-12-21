@@ -4,8 +4,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
-import com.rushbook.reservation.dao.JdbcTypes;
-import com.rushbook.reservation.util.IdGenerator;
+import com.rushbook.data.JdbcTypes;
+import com.rushbook.data.IdGenerator;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
 /** Creates seats for a fresh event per test, so tests sharing one database never see each other's rows. */

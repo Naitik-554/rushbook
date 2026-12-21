@@ -4,8 +4,8 @@ import java.time.LocalDateTime;
 import java.util.Map;
 import java.util.UUID;
 
-import com.rushbook.reservation.dao.JdbcTypes;
-import com.rushbook.reservation.util.IdGenerator;
+import com.rushbook.data.JdbcTypes;
+import com.rushbook.data.IdGenerator;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
 /** Inserts reservation rows directly in a chosen state, for DAO-level tests. */

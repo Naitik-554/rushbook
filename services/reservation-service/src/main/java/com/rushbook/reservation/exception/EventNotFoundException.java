@@ -1,5 +1,7 @@
 package com.rushbook.reservation.exception;
 
+import com.rushbook.web.problem.BusinessException;
+
 import java.util.UUID;
 
 /** 404: reservation-service has no seats for this event (or section). */

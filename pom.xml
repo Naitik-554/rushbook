@@ -14,6 +14,11 @@
 
     <modules>
         <!-- Added phase by phase; see docs/design-decisions.md §22 -->
+        <module>libs/rushbook-data</module>
+        <module>libs/rushbook-contracts</module>
+        <module>libs/rushbook-web-common</module>
+        <module>libs/rushbook-idempotency</module>
+        <module>libs/rushbook-outbox</module>
         <module>services/reservation-service</module>
     </modules>
 
@@ -60,6 +65,32 @@
                 <scope>import</scope>
             </dependency>
             <!-- UUIDv7 generator (DD-20); the JDK has no v7 support -->
+            <!-- Our own libs (infrastructure only, no domain logic) -->
+            <dependency>
+                <groupId>com.rushbook</groupId>
+                <artifactId>rushbook-data</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.rushbook</groupId>
+                <artifactId>rushbook-contracts</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.rushbook</groupId>
+                <artifactId>rushbook-web-common</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.rushbook</groupId>
+                <artifactId>rushbook-idempotency</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.rushbook</groupId>
+                <artifactId>rushbook-outbox</artifactId>
+                <version>${project.version}</version>
+            </dependency>
             <dependency>
                 <groupId>com.fasterxml.uuid</groupId>
                 <artifactId>java-uuid-generator</artifactId>

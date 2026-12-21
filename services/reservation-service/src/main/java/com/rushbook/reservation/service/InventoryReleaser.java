@@ -33,13 +33,13 @@ public class InventoryReleaser {
 
     private final SeatDao seatDao;
     private final ReservationDao reservationDao;
-    private final OutboxWriter outbox;
+    private final ReservationEvents events;
     private final SeatGate gate;
 
-    public InventoryReleaser(SeatDao seatDao, ReservationDao reservationDao, OutboxWriter outbox, SeatGate gate) {
+    public InventoryReleaser(SeatDao seatDao, ReservationDao reservationDao, ReservationEvents events, SeatGate gate) {
         this.seatDao = seatDao;
         this.reservationDao = reservationDao;
-        this.outbox = outbox;
+        this.events = events;
         this.gate = gate;
     }
 
@@ -57,7 +57,7 @@ public class InventoryReleaser {
             reservationDao.deactivateSeats(reservation.id());
             freeSeatKeysAfterCommit(reservation, seatIds);
         }
-        outbox.appendReservationEvent(reservation.id(), RESERVATION_RELEASED, 1,
+        events.append(reservation.id(), RESERVATION_RELEASED, 1,
                 new ReservationReleasedPayload(reservation.userId(), reservation.type().name(),
                         reservation.scopeId(), reservation.quantity(), reason.name(), seatIds),
                 now);
