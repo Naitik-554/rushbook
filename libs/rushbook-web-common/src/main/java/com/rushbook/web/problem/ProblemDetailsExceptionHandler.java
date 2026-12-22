@@ -12,6 +12,7 @@ import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.lang.Nullable;
+import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -43,10 +44,10 @@ public abstract class ProblemDetailsExceptionHandler extends ResponseEntityExcep
     }
 
     /**
-     * DB or Redis unreachable, lock wait timeout, deadlock victim: safe for the client to retry with the same key.
+     * DB or Redis unreachable, lock wait timeout, deadlock victim, DB pool exhausted (Hikari connection-timeout) also lands here: safe for the client to retry with the same key.
      * (Spring Data Redis connection failures are {@code DataAccessResourceFailureException}s too.)
      */
-    @ExceptionHandler({DataAccessResourceFailureException.class, TransientDataAccessException.class})
+    @ExceptionHandler({DataAccessResourceFailureException.class, TransientDataAccessException.class, CannotCreateTransactionException.class})
     protected ResponseEntity<ProblemDetail> handleTransient(Exception ex) {
         log.warn("Transient data access failure: {}", ex.getClass().getSimpleName());
         return ResponseEntity.status(unavailableCode().httpStatus())

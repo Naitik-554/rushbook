@@ -87,6 +87,8 @@ Also covered by integration tests (Testcontainers, real MySQL 8.4 and Redis 7.4 
 | Lua gate: all-or-none take, conflict lists taken seats, replay before conflict, `PXAT` expiry, compare-and-delete release, one cluster slot per section | `SeatGateIT` |
 | Redis says taken → `409` with no DB write; Redis lost the keys → MySQL still rejects (`409`, no double booking); release frees Redis keys after commit | `RedisGateIT` |
 | Redis unreachable → `503 INVENTORY_UNAVAILABLE` + `Retry-After`, nothing written (DD-11) | `RedisDownIT` |
+| DB connection pool exhausted → `503 INVENTORY_UNAVAILABLE` + `Retry-After` (not `500`); works again once a connection frees | `DbPoolExhaustedIT` |
+| Same user, two seats, two concurrent requests → one `201`, one `409 ACTIVE_HOLD_EXISTS`, one active hold, loser's Redis key freed | `OneActiveHoldIT` |
 
 ## Run it locally
 
