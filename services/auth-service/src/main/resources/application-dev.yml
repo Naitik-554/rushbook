@@ -1,0 +1,5 @@
+# Local development: no key to manage; tokens die with the process.
+rushbook:
+  auth:
+    jwt:
+      allow-ephemeral-key: true

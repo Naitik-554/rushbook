@@ -1,0 +1,6 @@
+# Test-only overrides (loaded in addition to classpath:/application.yml, higher precedence).
+rushbook:
+  auth:
+    bcrypt-strength: 4          # the minimum; cost 12 would make every register/login test ~250 ms slower
+    jwt:
+      allow-ephemeral-key: true

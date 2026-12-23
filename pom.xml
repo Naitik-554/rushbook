@@ -19,6 +19,7 @@
         <module>libs/rushbook-web-common</module>
         <module>libs/rushbook-idempotency</module>
         <module>libs/rushbook-outbox</module>
+        <module>services/auth-service</module>
         <module>services/reservation-service</module>
     </modules>
 

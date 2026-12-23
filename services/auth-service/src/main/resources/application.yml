@@ -1,0 +1,41 @@
+server:
+  port: 8081
+
+spring:
+  application:
+    name: auth-service
+  datasource:
+    url: jdbc:mysql://${RB_MYSQL_HOST:localhost}:${RB_MYSQL_PORT:3306}/rb_auth?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true
+    username: ${RB_AUTH_DB_USER}
+    password: ${RB_AUTH_DB_PASSWORD}
+    hikari:
+      maximum-pool-size: 10
+      transaction-isolation: TRANSACTION_READ_COMMITTED   # DD-18
+  flyway:
+    locations: classpath:db/migration
+  mvc:
+    problemdetails:
+      enabled: true
+
+rushbook:
+  auth:
+    bcrypt-strength: 12                 # §14.2; about 250 ms per hash, on purpose
+    jwt:
+      issuer: rushbook-auth
+      audience: rushbook-api
+      access-token-ttl: 15m             # §14.2: revocation is bounded by this lifetime
+      # PKCS#8 PEM ("-----BEGIN PRIVATE KEY-----"), from the environment / a Kubernetes Secret only.
+      # Every instance must share it, or tokens signed by one instance fail on another.
+      private-key-pem: ${RB_AUTH_JWT_PRIVATE_KEY:}
+      allow-ephemeral-key: false        # true only in dev/test: generate a throwaway key at startup
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+
+logging:
+  structured:
+    format:
+      console: ecs

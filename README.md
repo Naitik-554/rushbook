@@ -90,6 +90,21 @@ Also covered by integration tests (Testcontainers, real MySQL 8.4 and Redis 7.4 
 | DB connection pool exhausted → `503 INVENTORY_UNAVAILABLE` + `Retry-After` (not `500`); works again once a connection frees | `DbPoolExhaustedIT` |
 | Same user, two seats, two concurrent requests → one `201`, one `409 ACTIVE_HOLD_EXISTS`, one active hold, loser's Redis key freed | `OneActiveHoldIT` |
 
+### auth-service (S2.3)
+
+Register, log in, get a signed access token, prove who you are. RS256 JWT (15 min) signed with a private key only auth-service holds; any service verifies it with the public key from `GET /.well-known/jwks.json`, without calling auth-service.
+
+| Behaviour | Test |
+|---|---|
+| Register → `201`, email normalized to lower case, password stored as BCrypt; duplicate → `409 EMAIL_ALREADY_REGISTERED`; bad input or password over 72 UTF-8 bytes → `400` | `AuthApiIT`, `AuthServiceTest` |
+| Login → `200` with an RS256 token (`sub` = user id, `roles`, `iss`, `aud`, `exp`, `jti`, header `kid`), `Cache-Control: no-store` | `AuthApiIT`, `TokenIssuerTest` |
+| Unknown email and wrong password give the same `401 INVALID_CREDENTIALS`; BCrypt runs once on both paths (dummy hash), so timing does not reveal which emails exist | `AuthServiceTest` |
+| `GET /users/me`: no token, tampered, expired, signed by another key, wrong `iss` or `aud` → `401` (Problem Details + `WWW-Authenticate`); user deleted → `404` | `AuthApiIT` |
+| JWKS has the public key only (no `d`, `p`, `q`) and its `kid` matches the token header | `AuthApiIT` |
+| 10 concurrent registrations of one email → one `201`, nine `409`, one row (unique key decides) | `RegisterRaceIT` |
+| Schema rejects upper-case emails and unknown roles | `SchemaInvariantsIT` |
+| Signing key: PKCS#8 PEM only, ≥ 2048 bits, no PEM in error messages; no key and no `allow-ephemeral-key` → startup fails | `JwtKeyConfigTest` |
+
 ## Run it locally
 
 Prerequisites: **JDK 21**, **Docker Desktop** (running).
@@ -104,8 +119,9 @@ docker compose -f infrastructure/docker/compose.yml up -d
 **2. Build and run all tests** (tests start their own MySQL and Redis containers; Compose is not needed for them, Docker is)
 
 ```bash
-./mvnw -pl services/reservation-service -am verify          # Git Bash / macOS / Linux
-.\mvnw.cmd -pl services/reservation-service -am verify      # PowerShell
+./mvnw verify                                               # everything; Git Bash / macOS / Linux
+.\mvnw.cmd verify                                           # PowerShell
+./mvnw -pl services/reservation-service -am verify          # one service and the libs it uses
 ```
 
 **3. Start the service** with the `dev` profile (adds a seeded event: 1 section, 50 seats)
@@ -147,16 +163,44 @@ curl -s -X POST localhost:8084/api/v1/reservations/<reservationId>/release -H "X
 
 Errors are RFC 9457 Problem Details with a stable `code` (`SEAT_UNAVAILABLE`, `IDEMPOTENCY_CONFLICT`, `ACTIVE_HOLD_EXISTS`, …).
 
+**5. auth-service** (port 8081)
+
+MySQL creates the `rb_auth` schema and user on first start (`mysql/init/02-auth.sh`). If your MySQL volume existed before auth-service, add `RB_AUTH_DB_USER` / `RB_AUTH_DB_PASSWORD` to `.env` and run the script once by hand:
+
+```bash
+docker compose -f infrastructure/docker/compose.yml up -d        # recreates mysql with the new variables (data kept)
+docker compose -f infrastructure/docker/compose.yml exec mysql bash /docker-entrypoint-initdb.d/02-auth.sh
+```
+
+Signing key: the `dev` profile generates a throwaway key at startup (tokens die with the process). For a stable key, generate a PKCS#8 PEM and pass it as `RB_AUTH_JWT_PRIVATE_KEY` (never commit it):
+
+```bash
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out auth-private.pem
+export RB_AUTH_JWT_PRIVATE_KEY="$(cat auth-private.pem)"
+```
+
+```bash
+./mvnw -pl services/auth-service spring-boot:run -Dspring-boot.run.profiles=dev   # env loaded as in step 3
+
+curl -s -X POST localhost:8081/api/v1/auth/register -H "Content-Type: application/json" \
+  -d '{"email":"demo@example.com","password":"correct-horse-battery"}'
+TOKEN=$(curl -s -X POST localhost:8081/api/v1/auth/login -H "Content-Type: application/json" \
+  -d '{"email":"demo@example.com","password":"correct-horse-battery"}' | sed 's/.*"accessToken":"\([^"]*\)".*/\1/')
+curl -s localhost:8081/api/v1/users/me -H "Authorization: Bearer $TOKEN"
+curl -s localhost:8081/.well-known/jwks.json
+```
+
 ## Slice limitations (deliberate, temporary)
 
 | Limitation | Replaced by |
 |---|---|
-| **No authentication**: the caller's id comes from an `X-User-Id` header | JWT from auth-service, checked at the gateway and in the service (S2) |
+| **No authentication**: the caller's id comes from an `X-User-Id` header | auth-service issues JWTs now (S2.3); the gateway and reservation-service start checking them in S2.4 |
 | **Seed data instead of event-service**: a dev-only Flyway location seeds `event_seats` (reservation-service owns that table, DD-02) | `EventPublished` + inventory snapshot from event-service (S3) |
 | **Outbox rows are written but not published** | Polling publisher → Kafka (S3) |
 | **Seat map still read from MySQL**: the Redis `seatmap` hash is written by the Lua scripts but not read yet; no `seatcount` / availability endpoint (needs a loader from `event_seats`, otherwise counts start at 0) | Loader + `seatcount` + `GET /events/{id}/availability` + Redis-backed seat map with 1 s cache (next slice, DD-06) |
 | **No Redis warm-up or repair job**: after a Redis restart the gate is empty and MySQL rejects stale winners until holds end | Warm-up before HOT on-sales and repair pass from `event_seats` (Phase 5) |
 | **Seats only**: no flash-sale quantities, checkout or payment (`PAYMENT_PENDING` exists only in tests) | S3–S5 |
+| **Access token only, no refresh token**: after 15 minutes the user logs in again; no logout; no login rate limit yet | Refresh tokens (opaque, hashed, rotated, reuse revokes the family) in S2.3b; login rate limit 5/min per IP+email at the gateway (S2.4) |
 | **Idempotency keys are never purged** | 24-hour retention job |
 | **Concurrency test raises Tomcat `accept-count` to 500**: 200 brand-new connections at once overflow the default backlog of 100 on a single machine | Production traffic arrives through the gateway's pooled connections |
 | **No metrics or load-test numbers yet** | Prometheus/Grafana and recorded JMeter runs (later phases); no performance claim is made before then |

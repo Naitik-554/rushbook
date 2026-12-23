@@ -14,6 +14,9 @@ services:
       # Read by mysql/init/01-reservation.sh to create the service user
       RB_RESERVATION_DB_USER: ${RB_RESERVATION_DB_USER:?set RB_RESERVATION_DB_USER}
       RB_RESERVATION_DB_PASSWORD: ${RB_RESERVATION_DB_PASSWORD:?set RB_RESERVATION_DB_PASSWORD}
+      # Read by mysql/init/02-auth.sh
+      RB_AUTH_DB_USER: ${RB_AUTH_DB_USER:?set RB_AUTH_DB_USER}
+      RB_AUTH_DB_PASSWORD: ${RB_AUTH_DB_PASSWORD:?set RB_AUTH_DB_PASSWORD}
     command:
       - --transaction-isolation=READ-COMMITTED   # DD-18
       - --default-time-zone=+00:00                # all DATETIME(6) values are UTC
