@@ -90,7 +90,7 @@ Also covered by integration tests (Testcontainers, real MySQL 8.4 and Redis 7.4 
 | DB connection pool exhausted → `503 INVENTORY_UNAVAILABLE` + `Retry-After` (not `500`); works again once a connection frees | `DbPoolExhaustedIT` |
 | Same user, two seats, two concurrent requests → one `201`, one `409 ACTIVE_HOLD_EXISTS`, one active hold, loser's Redis key freed | `OneActiveHoldIT` |
 
-### auth-service (S2.3)
+### auth-service (S2.3, S2.3b)
 
 Register, log in, get a signed access token, prove who you are. RS256 JWT (15 min) signed with a private key only auth-service holds; any service verifies it with the public key from `GET /.well-known/jwks.json`, without calling auth-service.
 
@@ -104,6 +104,13 @@ Register, log in, get a signed access token, prove who you are. RS256 JWT (15 mi
 | 10 concurrent registrations of one email → one `201`, nine `409`, one row (unique key decides) | `RegisterRaceIT` |
 | Schema rejects upper-case emails and unknown roles | `SchemaInvariantsIT` |
 | Signing key: PKCS#8 PEM only, ≥ 2048 bits, no PEM in error messages; no key and no `allow-ephemeral-key` → startup fails | `JwtKeyConfigTest` |
+| Login also returns an opaque refresh token (7 days); only its SHA-256 is stored | `RefreshApiIT`, `OpaqueTokensTest` |
+| Refresh → new pair, old token used up; chain of rotations stays one family with one live token; new access token carries the current role | `RefreshApiIT` |
+| Reused (already rotated) token → `401 INVALID_REFRESH_TOKEN`, whole family revoked (theft scenario), other logins unaffected, reuse counted | `RefreshApiIT` |
+| Expired → `401`, family kept; unknown → `401`; blank → `400`; user deleted → `401` | `RefreshApiIT` |
+| Logout revokes the family through any of its tokens; repeated or unknown token still `204` | `RefreshApiIT` |
+| 10 parallel refreshes of one token → one `200`, nine `401`, family revoked, no deadlock | `RefreshRaceIT` |
+| Schema: one live token per family, status `CHECK`, tokens deleted with their user | `SchemaInvariantsIT` |
 
 ## Run it locally
 
@@ -184,10 +191,18 @@ export RB_AUTH_JWT_PRIVATE_KEY="$(cat auth-private.pem)"
 
 curl -s -X POST localhost:8081/api/v1/auth/register -H "Content-Type: application/json" \
   -d '{"email":"demo@example.com","password":"correct-horse-battery"}'
-TOKEN=$(curl -s -X POST localhost:8081/api/v1/auth/login -H "Content-Type: application/json" \
-  -d '{"email":"demo@example.com","password":"correct-horse-battery"}' | sed 's/.*"accessToken":"\([^"]*\)".*/\1/')
+LOGIN=$(curl -s -X POST localhost:8081/api/v1/auth/login -H "Content-Type: application/json" \
+  -d '{"email":"demo@example.com","password":"correct-horse-battery"}')
+TOKEN=$(echo "$LOGIN" | sed 's/.*"accessToken":"\([^"]*\)".*/\1/')
+REFRESH=$(echo "$LOGIN" | sed 's/.*"refreshToken":"\([^"]*\)".*/\1/')
 curl -s localhost:8081/api/v1/users/me -H "Authorization: Bearer $TOKEN"
 curl -s localhost:8081/.well-known/jwks.json
+
+# new pair; the old refresh token is now used up (presenting it again revokes the whole session)
+curl -s -X POST localhost:8081/api/v1/auth/refresh -H "Content-Type: application/json" -d "{\"refreshToken\":\"$REFRESH\"}"
+# logout (use the newest refresh token) → 204
+curl -s -o /dev/null -w "%{http_code}\n" -X POST localhost:8081/api/v1/auth/logout \
+  -H "Content-Type: application/json" -d "{\"refreshToken\":\"<newest refreshToken>\"}"
 ```
 
 ## Slice limitations (deliberate, temporary)
@@ -200,7 +215,9 @@ curl -s localhost:8081/.well-known/jwks.json
 | **Seat map still read from MySQL**: the Redis `seatmap` hash is written by the Lua scripts but not read yet; no `seatcount` / availability endpoint (needs a loader from `event_seats`, otherwise counts start at 0) | Loader + `seatcount` + `GET /events/{id}/availability` + Redis-backed seat map with 1 s cache (next slice, DD-06) |
 | **No Redis warm-up or repair job**: after a Redis restart the gate is empty and MySQL rejects stale winners until holds end | Warm-up before HOT on-sales and repair pass from `event_seats` (Phase 5) |
 | **Seats only**: no flash-sale quantities, checkout or payment (`PAYMENT_PENDING` exists only in tests) | S3–S5 |
-| **Access token only, no refresh token**: after 15 minutes the user logs in again; no logout; no login rate limit yet | Refresh tokens (opaque, hashed, rotated, reuse revokes the family) in S2.3b; login rate limit 5/min per IP+email at the gateway (S2.4) |
+| **No rate limit on login / refresh yet** | 5/min per IP+email at the gateway (S2.4) |
+| **Strict refresh reuse rule**: two parallel refreshes with one token (e.g. two browser tabs) count as reuse and end the session; access tokens stay valid until they expire after logout | Client serializes refreshes; optional short grace window later |
+| **Used and revoked refresh tokens are never purged** | Cleanup job for rows past `expires_at` |
 | **Idempotency keys are never purged** | 24-hour retention job |
 | **Concurrency test raises Tomcat `accept-count` to 500**: 200 brand-new connections at once overflow the default backlog of 100 on a single machine | Production traffic arrives through the gateway's pooled connections |
 | **No metrics or load-test numbers yet** | Prometheus/Grafana and recorded JMeter runs (later phases); no performance claim is made before then |

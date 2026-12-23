@@ -27,7 +27,7 @@ import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 class TokenIssuerTest {
 
     static final RSAKey KEY = JwtKeyConfig.generate();
-    static final AuthProperties PROPS = new AuthProperties(4,
+    static final AuthProperties PROPS = new AuthProperties(4, Duration.ofDays(7),
             new AuthProperties.Jwt("rushbook-auth", "rushbook-api", Duration.ofMinutes(15), null, true));
 
     // "now" = real time truncated to seconds, so the decoder's exp check passes and iat compares exactly

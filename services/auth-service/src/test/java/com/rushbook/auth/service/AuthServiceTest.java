@@ -18,6 +18,7 @@ import java.util.UUID;
 
 import com.rushbook.auth.dao.UserDao;
 import com.rushbook.auth.exception.InvalidCredentialsException;
+import com.rushbook.auth.exception.InvalidRefreshTokenException;
 import com.rushbook.auth.exception.PasswordTooLongException;
 import com.rushbook.auth.model.Role;
 import com.rushbook.auth.model.User;
@@ -27,7 +28,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
-/** Login and register rules, without a database. */
+/** Login, refresh, logout and register rules, without a database. */
 class AuthServiceTest {
 
     static final String DUMMY_HASH = "$2a$04$dummydummydummydummydummydummydummydummydummydummydum";
@@ -36,6 +37,7 @@ class AuthServiceTest {
     UserDao users;
     PasswordEncoder passwords;
     TokenIssuer tokens;
+    RefreshTokenService refreshTokens;
     AuthService service;
     User alice;
 
@@ -44,19 +46,22 @@ class AuthServiceTest {
         users = mock(UserDao.class);
         passwords = mock(PasswordEncoder.class);
         tokens = mock(TokenIssuer.class);
+        refreshTokens = mock(RefreshTokenService.class);
         when(passwords.encode(anyString())).thenReturn(DUMMY_HASH);   // also the constructor's dummy hash
-        service = new AuthService(users, passwords, tokens, new IdGenerator(), Clock.fixed(NOW, ZoneOffset.UTC));
+        service = new AuthService(users, passwords, tokens, refreshTokens, new IdGenerator(), Clock.fixed(NOW, ZoneOffset.UTC));
         alice = new User(UUID.randomUUID(), "alice@example.com", "$2a$04$alicesHash", Role.USER, NOW);
     }
 
     @Test
-    void login_correctPassword_issuesToken() {
+    void login_correctPassword_issuesAccessTokenAndStartsRefreshFamily() {
         when(users.findByEmail("alice@example.com")).thenReturn(Optional.of(alice));
         when(passwords.matches("s3cret-pass", alice.passwordHash())).thenReturn(true);
-        AccessToken token = new AccessToken("jwt", NOW.plusSeconds(900));
-        when(tokens.issue(alice)).thenReturn(token);
+        AccessToken access = new AccessToken("jwt", NOW.plusSeconds(900));
+        IssuedRefreshToken refresh = new IssuedRefreshToken("opaque", NOW.plusSeconds(604_800));
+        when(tokens.issue(alice)).thenReturn(access);
+        when(refreshTokens.startFamily(alice.id())).thenReturn(refresh);
 
-        assertThat(service.login("alice@example.com", "s3cret-pass")).isEqualTo(token);
+        assertThat(service.login("alice@example.com", "s3cret-pass")).isEqualTo(new TokenPair(access, refresh));
     }
 
     @Test
@@ -77,6 +82,7 @@ class AuthServiceTest {
         assertThatThrownBy(() -> service.login("alice@example.com", "wrong-pass"))
                 .isInstanceOf(InvalidCredentialsException.class);
         verify(tokens, never()).issue(any());
+        verify(refreshTokens, never()).startFamily(any());
     }
 
     /**
@@ -145,6 +151,35 @@ class AuthServiceTest {
                 .isInstanceOf(PasswordTooLongException.class);
         verify(passwords, never()).encode(tooLong);
         verify(users, never()).insert(any());
+    }
+
+    @Test
+    void refresh_validToken_issuesAccessTokenWithTheUsersCurrentRole() {
+        User promoted = new User(alice.id(), alice.email(), alice.passwordHash(), Role.ADMIN, NOW);
+        IssuedRefreshToken next = new IssuedRefreshToken("next", NOW.plusSeconds(604_800));
+        AccessToken access = new AccessToken("jwt", NOW.plusSeconds(900));
+        when(refreshTokens.rotate("old")).thenReturn(new RefreshTokenService.Rotation(alice.id(), next));
+        when(users.findById(alice.id())).thenReturn(Optional.of(promoted));
+        when(tokens.issue(promoted)).thenReturn(access);
+
+        assertThat(service.refresh("old")).isEqualTo(new TokenPair(access, next));
+    }
+
+    @Test
+    void refresh_userNoLongerExists_invalidRefreshToken() {
+        IssuedRefreshToken next = new IssuedRefreshToken("next", NOW.plusSeconds(604_800));
+        when(refreshTokens.rotate("old")).thenReturn(new RefreshTokenService.Rotation(alice.id(), next));
+        when(users.findById(alice.id())).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.refresh("old")).isInstanceOf(InvalidRefreshTokenException.class);
+        verify(tokens, never()).issue(any());
+    }
+
+    @Test
+    void logout_revokesTheTokensFamily() {
+        service.logout("opaque");
+
+        verify(refreshTokens).revoke("opaque");
     }
 
     private static Throwable catchThrowable(Runnable call) {

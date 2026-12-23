@@ -15,6 +15,7 @@ import org.springframework.validation.annotation.Validated;
 @ConfigurationProperties("rushbook.auth")
 public record AuthProperties(
         @Min(4) @Max(31) int bcryptStrength,
+        @NotNull Duration refreshTokenTtl,
         @NotNull @Valid Jwt jwt) {
 
     /**

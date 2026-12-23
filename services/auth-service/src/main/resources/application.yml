@@ -20,6 +20,7 @@ spring:
 rushbook:
   auth:
     bcrypt-strength: 12                 # §14.2; about 250 ms per hash, on purpose
+    refresh-token-ttl: 7d               # §14.2; sliding: every rotation gets a full 7 days
     jwt:
       issuer: rushbook-auth
       audience: rushbook-api

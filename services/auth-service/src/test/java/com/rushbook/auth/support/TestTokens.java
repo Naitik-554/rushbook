@@ -22,7 +22,7 @@ public final class TestTokens {
     }
 
     public static AuthProperties properties(String issuer, String audience) {
-        return new AuthProperties(4, new AuthProperties.Jwt(issuer, audience, Duration.ofMinutes(15), null, true));
+        return new AuthProperties(4, Duration.ofDays(7), new AuthProperties.Jwt(issuer, audience, Duration.ofMinutes(15), null, true));
     }
 
     public static String sign(RSAKey key, AuthProperties properties, Instant issuedAt, UUID userId) {

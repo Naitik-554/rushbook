@@ -5,7 +5,7 @@ High-concurrency ticketing + flash-sale platform (District-style, 10M-user targe
 
 ## Status
 
-Done (design doc §22.1): S1 `reservation-service` (seat reserve, release, expiry, seat map), Redis seat gate (Lua, compare-and-delete), shared `libs/` (data, contracts, web-common, idempotency, outbox), S2.2 review fixes (pool exhausted → 503, one-active-hold race), S2.3 `auth-service` (register, login, RS256 access token, JWKS; refresh tokens next) — 164 tests. Other modules are added phase by phase. Commands marked *(Phase 1+)* need modules that do not exist yet.
+Done (design doc §22.1): S1 `reservation-service` (seat reserve, release, expiry, seat map), Redis seat gate (Lua, compare-and-delete), shared `libs/` (data, contracts, web-common, idempotency, outbox), S2.2 review fixes (pool exhausted → 503, one-active-hold race), S2.3 `auth-service` (register, login, RS256 access token, JWKS, refresh rotation with family revocation, logout) — 195 tests. Other modules are added phase by phase. Commands marked *(Phase 1+)* need modules that do not exist yet.
 
 ## Toolchain
 

@@ -62,7 +62,7 @@ class JwtKeyConfigTest {
 
     @Test
     void signingKey_noPemAndEphemeralNotAllowed_failsStartup() {
-        AuthProperties properties = new AuthProperties(12,
+        AuthProperties properties = new AuthProperties(12, Duration.ofDays(7),
                 new AuthProperties.Jwt("rushbook-auth", "rushbook-api", Duration.ofMinutes(15), "  ", false));
         assertThatThrownBy(() -> config.signingKey(properties))
                 .isInstanceOf(IllegalStateException.class)
@@ -71,7 +71,7 @@ class JwtKeyConfigTest {
 
     @Test
     void signingKey_noPemAndEphemeralAllowed_generatesKey() {
-        AuthProperties properties = new AuthProperties(12,
+        AuthProperties properties = new AuthProperties(12, Duration.ofDays(7),
                 new AuthProperties.Jwt("rushbook-auth", "rushbook-api", Duration.ofMinutes(15), null, true));
         assertThat(config.signingKey(properties).isPrivate()).isTrue();
     }
